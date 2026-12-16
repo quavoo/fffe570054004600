@@ -1,0 +1,9 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Logs and temp
+*.log
+*.tmp
+uv.lock
