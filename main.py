@@ -35,9 +35,13 @@ INC_PATH = os.path.join(BASE_DIR, "inc.txt")
 STORAGE_DIR = os.path.join(BASE_DIR, "recordings")
 DEBUG_LOG_PATH = os.path.join(BASE_DIR, "debug.log")
 
-CONFIG_POLL = 5  # seconds between config mtime checks
-HTTP_TIMEOUT = 15  # seconds
-STDERR_TAIL = 30  # ffmpeg log lines shown on failure
+CONFIG_POLL = 5     # seconds between config mtime checks
+HTTP_TIMEOUT = 15   # seconds
+STDERR_TAIL = 30    # ffmpeg log lines shown on failure
+ERROR_BACKOFF = 3   # seconds to wait after ffmpeg dies with an error
+
+# mkv tolerates bad packets; mpegts's annex-B filter aborts on them.
+RECORD_EXT = "mkv"
 
 # Written on startup only when the file is missing.
 DEFAULT_BASE_URL = "https://chaturbate.com/"
@@ -60,6 +64,8 @@ _INPUT_OPTS = (
     "5000000",
     "-fflags",
     "+discardcorrupt",
+    "-err_detect",
+    "ignore_err",
     "-strict",
     "experimental",
     "-max_reload",
@@ -68,6 +74,9 @@ _INPUT_OPTS = (
     "20",
     "-m3u8_hold_counters",
     "20",
+
+    "-http_persistent",
+    "0",
 )
 
 # ─── Global state ─────────────────────────────────────────────────────────────
@@ -353,7 +362,9 @@ def record_video(url: str, un: str, user_stop: threading.Event) -> None:
 
     out_dir = os.path.join(STORAGE_DIR, un)
     os.makedirs(out_dir, exist_ok=True)
-    ts_file = os.path.join(out_dir, f"{un}_{datetime.now():%Y%m%d_%H%M%S}.ts")
+    ts_file = os.path.join(
+        out_dir, f"{un}_{datetime.now():%Y%m%d_%H%M%S}.{RECORD_EXT}"
+    )
 
     inputs, stream_map = _build_inputs(video_url, audio_url)
 
@@ -430,7 +441,9 @@ def record_video(url: str, un: str, user_stop: threading.Event) -> None:
             "%s ffmpeg exit=%s after %.1fs", tag(un), rc, time.monotonic() - started
         )
         if rc not in (None, 0, 255):
+
             log.error("%s ffmpeg exited %s: %s", tag(un), rc, _read_stderr(stderr_file))
+            user_stop.wait(timeout=ERROR_BACKOFF)
             return
 
         if os.path.exists(ts_file) and os.path.getsize(ts_file) > 0:
